@@ -35,7 +35,7 @@ async function probeDb(id) {
     const j = await r.json().catch(() => ({}));
     const msg = j?.error?.message || `HTTP ${r.status}`;
     // Belge yok (404 NOT_FOUND) ama veritabanı var -> uygun
-    if (r.status === 404 && !/database/i.test(msg)) return { ok: true };
+    if (r.status === 404 && !/does not exist/i.test(msg)) return { ok: true };
     return { ok: false, msg };
   } catch (e) { return { ok: false, msg: e.message || String(e) }; }
 }
