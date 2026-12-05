@@ -24,7 +24,27 @@ if (CONFIG_OK) {
   app = initializeApp(firebaseConfig);
   // Telefon içi tarayıcılarda (APK ve iPhone) takılmaması için ek pencere açmayan giriş ayarı
   auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence] });
-  db = initializeFirestore(app, { localCache: memoryLocalCache(), experimentalAutoDetectLongPolling: true });
+}
+
+// Projede hangi Firestore veritabanının olduğunu bulur: "(default)" ya da "default"
+async function probeDb(id) {
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${encodeURIComponent(id)}/documents/meta/setup?key=${firebaseConfig.apiKey}`;
+  try {
+    const r = await withTimeout(fetch(url), 10000);
+    if (r.ok) return { ok: true };
+    const j = await r.json().catch(() => ({}));
+    const msg = j?.error?.message || `HTTP ${r.status}`;
+    // Belge yok (404 NOT_FOUND) ama veritabanı var -> uygun
+    if (r.status === 404 && !/database/i.test(msg)) return { ok: true };
+    return { ok: false, msg };
+  } catch (e) { return { ok: false, msg: e.message || String(e) }; }
+}
+async function pickDatabase() {
+  const a = await probeDb("(default)");
+  if (a.ok) return { id: "(default)" };
+  const b = await probeDb("default");
+  if (b.ok) return { id: "default" };
+  return { error: a.msg + (b.msg && b.msg !== a.msg ? " | " + b.msg : "") };
 }
 
 const TERMS_TEXT = `Koton Depo uygulamasına hoş geldiniz.
@@ -858,8 +878,13 @@ function detachGlobalSubs() { globalSubs.forEach((u) => u()); globalSubs = []; S
 /*  Başlat                                                             */
 /* ------------------------------------------------------------------ */
 if (!CONFIG_OK) renderNoConfig();
-else {
+else start();
+
+async function start() {
   $app.innerHTML = `<main class="wrap center"><div class="logo-big">KOTON<br>DEPO</div><div class="spin"></div></main>`;
+  const pick = await pickDatabase();
+  if (pick.error) return renderFatal("Veritabanına bağlanılamadı", pick.error);
+  db = initializeFirestore(app, { localCache: memoryLocalCache(), experimentalAutoDetectLongPolling: true }, pick.id);
   let authSeen = false;
   onAuthStateChanged(auth, (user) => { authSeen = true; if (!S.settingUp) handleAuth(user); });
   setTimeout(() => { if (!authSeen) renderFatal("Giriş servisi başlatılamadı", "İnternet bağlantınızı kontrol edip tekrar deneyin. (Kod: auth-timeout)"); }, 15000);
