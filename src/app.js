@@ -1,11 +1,11 @@
 import { initializeApp, deleteApp } from "firebase/app";
 import {
-  getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  getAuth, initializeAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   signOut, onAuthStateChanged, updatePassword, reauthenticateWithCredential,
-  EmailAuthProvider, setPersistence, browserLocalPersistence
+  EmailAuthProvider, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence
 } from "firebase/auth";
 import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  initializeFirestore, memoryLocalCache,
   doc, getDoc, getDocs, setDoc, updateDoc, collection, onSnapshot, query,
   where, orderBy, writeBatch, deleteField
 } from "firebase/firestore";
@@ -22,11 +22,9 @@ const CONFIG_OK = !String(firebaseConfig.apiKey).startsWith("BURAYA");
 let app, auth, db;
 if (CONFIG_OK) {
   app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  setPersistence(auth, browserLocalPersistence).catch(() => {});
-  db = initializeFirestore(app, {
-    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-  });
+  // Telefon içi tarayıcılarda (APK ve iPhone) takılmaması için ek pencere açmayan giriş ayarı
+  auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence] });
+  db = initializeFirestore(app, { localCache: memoryLocalCache(), experimentalAutoDetectLongPolling: true });
 }
 
 const TERMS_TEXT = `Koton Depo uygulamasına hoş geldiniz.
@@ -78,6 +76,18 @@ const normUser = (s) => String(s || "").trim().toLocaleLowerCase("tr-TR")
   .replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o")
   .replace(/ş/g, "s").replace(/ü/g, "u").replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailFor = (u, n = 0) => `${u}${n ? "." + n : ""}@${EMAIL_DOMAIN}`;
+
+const withTimeout = (p, ms = 12000) => Promise.race([p,
+  new Promise((_, r) => setTimeout(() => r({ code: "timeout", message: "Sunucu yanıt vermedi (zaman aşımı)." }), ms))]);
+
+function renderFatal(title, detail) {
+  $app.innerHTML = `<main class="wrap center">
+    <div class="logo-big">KOTON<br>DEPO</div>
+    <div class="card"><h2>${esc(title)}</h2><p class="muted small">${esc(detail)}</p>
+    <button class="btn" onclick="location.reload()">Tekrar dene</button></div></main>`;
+}
+window.addEventListener("error", (e) => { if (!S.profile) renderFatal("Uygulama başlatılamadı", e.message || String(e.error)); });
+window.addEventListener("unhandledrejection", (e) => { if (!S.profile && !S.started) renderFatal("Uygulama başlatılamadı", e.reason?.code || e.reason?.message || String(e.reason)); });
 
 function toast(msg, isErr = false) {
   const t = document.createElement("div");
@@ -175,7 +185,11 @@ function renderNoConfig() {
 
 async function renderLogin() {
   let needsSetup = false;
-  try { needsSetup = !(await getDoc(doc(db, "meta", "setup"))).exists(); } catch (e) { /* çevrimdışı */ }
+  try { needsSetup = !(await withTimeout(getDoc(doc(db, "meta", "setup")))).exists(); }
+  catch (e) {
+    return renderFatal("Sunucuya bağlanılamadı", `İnternet bağlantınızı kontrol edip tekrar deneyin. (Kod: ${e.code || e.message})`);
+  }
+  S.started = true;
   if (needsSetup) return renderSetup();
   $app.innerHTML = `<main class="wrap center">
     <div class="logo-big">KOTON<br>DEPO</div>
@@ -191,7 +205,7 @@ async function renderLogin() {
     const u = normUser(fd.get("u")), p = fd.get("p");
     const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Giriş yapılıyor…";
     try {
-      const un = await getDoc(doc(db, "usernames", u));
+      const un = await withTimeout(getDoc(doc(db, "usernames", u)));
       if (!un.exists() || un.data().active === false) throw { code: "invalid-credential" };
       S.loginPw = p;
       await signInWithEmailAndPassword(auth, un.data().email, p);
@@ -728,7 +742,7 @@ async function createAuthUser(email, password) {
   // Yönetici oturumu kapanmasın diye ikinci bir Firebase örneği kullanılır
   const sec = initializeApp(firebaseConfig, "sec-" + Date.now());
   try {
-    const a = getAuth(sec);
+    const a = initializeAuth(sec, { persistence: inMemoryPersistence });
     const cred = await createUserWithEmailAndPassword(a, email, password);
     await signOut(a);
     return cred.user.uid;
@@ -846,7 +860,9 @@ function detachGlobalSubs() { globalSubs.forEach((u) => u()); globalSubs = []; S
 if (!CONFIG_OK) renderNoConfig();
 else {
   $app.innerHTML = `<main class="wrap center"><div class="logo-big">KOTON<br>DEPO</div><div class="spin"></div></main>`;
-  onAuthStateChanged(auth, (user) => { if (!S.settingUp) handleAuth(user); });
+  let authSeen = false;
+  onAuthStateChanged(auth, (user) => { authSeen = true; if (!S.settingUp) handleAuth(user); });
+  setTimeout(() => { if (!authSeen) renderFatal("Giriş servisi başlatılamadı", "İnternet bağlantınızı kontrol edip tekrar deneyin. (Kod: auth-timeout)"); }, 15000);
 }
 
 async function handleAuth(user) {
@@ -854,7 +870,7 @@ async function handleAuth(user) {
     S.user = user; S.profile = null;
     if (!user) return renderLogin();
     try {
-      const p = await getDoc(doc(db, "users", user.uid));
+      const p = await withTimeout(getDoc(doc(db, "users", user.uid)));
       if (!p.exists() || p.data().active === false) {
         toast("Hesabınız pasif. Yöneticinize başvurun.", true);
         return signOut(auth);
