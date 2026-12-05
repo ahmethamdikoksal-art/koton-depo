@@ -1,0 +1,21 @@
+{
+  "name": "koton-depo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020,safari15,chrome90 --outfile=www/app.js && cp src/styles.css www/styles.css"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "firebase": "13.4.0",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.1.0",
+    "esbuild": "^0.28.2"
+  }
+}

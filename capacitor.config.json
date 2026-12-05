@@ -1,0 +1,6 @@
+{
+  "appId": "app.kotondepo.mobil",
+  "appName": "Koton Depo",
+  "webDir": "www",
+  "android": { "backgroundColor": "#000000" }
+}
